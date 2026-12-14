@@ -4,6 +4,7 @@ import { getCurrentUserId } from '@/lib/auth';
 import { getAIConfig } from '@/lib/keys';
 import { isPoolEligible, rankSeeds } from '@/lib/artistScore';
 import { tagArtistsWithGenres } from '@/lib/discovery';
+import { isLLMBudgetError } from '@/lib/llm';
 
 const LANE_CANDIDATE_LIMIT = 40;
 
@@ -41,7 +42,7 @@ export async function POST(req: Request) {
 
     const candidates = rankSeeds(poolArtists as any, LANE_CANDIDATE_LIMIT)
       .map(s => ({ name: s.artistName, weight: s.score }));
-    const tagged = await tagArtistsWithGenres({ provider, apiKey, model, artists: candidates });
+    const tagged = await tagArtistsWithGenres({ provider, apiKey, model, baseUrl: ai.baseUrl ?? undefined, artists: candidates });
 
     const genreScore = new Map<string, number>();
     for (const c of candidates) {
@@ -61,6 +62,9 @@ export async function POST(req: Request) {
     });
   } catch (error: unknown) {
     console.error('Discovery analysis error:', error);
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Analysis failed' }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : 'Analysis failed' },
+      { status: isLLMBudgetError(error) ? error.status : 500 },
+    );
   }
 }

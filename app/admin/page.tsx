@@ -19,6 +19,7 @@ const AI_PROVIDERS = [
   'OpenRouter',
   'Microsoft Foundry',
   'Ollama',
+  'OpenAI-compatible',
 ];
 
 function displayName(u: AppUser): string {
@@ -37,6 +38,8 @@ export default function AdminPage() {
   const [aiModel, setAiModel] = useState('');
   const [aiKeyInput, setAiKeyInput] = useState('');
   const [aiRpm, setAiRpm] = useState(5);
+  const [aiBaseUrl, setAiBaseUrl] = useState('');
+  const [aiBaseUrlFromEnv, setAiBaseUrlFromEnv] = useState(false);
   const [aiHasKey, setAiHasKey] = useState(false);
   const [aiConfigured, setAiConfigured] = useState(false);
   const [aiStatus, setAiStatus] = useState('');
@@ -52,6 +55,8 @@ export default function AdminPage() {
       setAiModel(c.model ?? '');
       setAiRpm(c.rpm ?? 5);
       setAiHasKey(c.hasKey);
+      setAiBaseUrl(c.baseUrl ?? '');
+      setAiBaseUrlFromEnv(!!c.baseUrlFromEnv);
     } catch (e: unknown) {
       setAiStatus(`Error: ${e instanceof Error ? e.message : 'Failed to load AI config'}`);
     }
@@ -68,6 +73,7 @@ export default function AdminPage() {
           provider: aiProvider,
           model: aiModel.trim(),
           apiKey: aiKeyInput,
+          ...(aiProvider === 'OpenAI-compatible' ? { baseUrl: aiBaseUrl.trim() } : {}),
           rpm: aiRpm,
         }),
       });
@@ -200,10 +206,27 @@ export default function AdminPage() {
                   type="text"
                   value={aiModel}
                   onChange={e => setAiModel(e.target.value)}
-                  placeholder={aiProvider === 'OpenAI' ? 'gpt-4.1-nano' : aiProvider === 'Anthropic' ? 'claude-haiku-4-5' : aiProvider === 'Google Gemini' ? 'gemini-3.6-flash' : aiProvider === 'OpenRouter' ? 'openrouter/free' : aiProvider === 'Microsoft Foundry' ? 'gpt-4o-mini' : 'llama3.2'}
+                  placeholder={aiProvider === 'OpenAI' ? 'gpt-4.1-nano' : aiProvider === 'Anthropic' ? 'claude-haiku-4-5' : aiProvider === 'Google Gemini' ? 'gemini-3.6-flash' : aiProvider === 'OpenRouter' ? 'openrouter/free' : aiProvider === 'Microsoft Foundry' ? 'gpt-4o-mini' : aiProvider === 'OpenAI-compatible' ? 'Model name as the endpoint knows it (required)' : 'llama3.2'}
                   className="w-full bg-analog-bg border border-analog-border rounded px-3 py-2 text-sm text-white placeholder-analog-text-muted focus:outline-none focus:border-analog-accent transition-colors"
                 />
               </div>
+
+              {aiProvider === 'OpenAI-compatible' && (
+                <div>
+                  <label className="block text-xs text-analog-text-muted mb-1.5">Base URL</label>
+                  <input
+                    type="text"
+                    value={aiBaseUrl}
+                    onChange={e => setAiBaseUrl(e.target.value)}
+                    placeholder="http://ai-gateway:4000/v1"
+                    className="w-full bg-analog-bg border border-analog-border rounded px-3 py-2 text-sm text-white placeholder-analog-text-muted focus:outline-none focus:border-analog-accent transition-colors"
+                  />
+                  <p className="text-xs text-analog-text-muted mt-1">
+                    Any OpenAI-compatible chat-completions endpoint, ending in /v1 (an LLM gateway such as LiteLLM, vLLM, …).
+                    {aiBaseUrlFromEnv ? ' Leave blank to use LLM_BASE_URL from the environment.' : ''}
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs text-analog-text-muted mb-1.5">

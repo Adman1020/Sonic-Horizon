@@ -53,6 +53,7 @@ function initializeSchema(db: Database): void {
       "aiProvider" TEXT,
       "aiModel" TEXT,
       "aiKeyData" TEXT,
+      "aiBaseUrl" TEXT,
       "rpm" INTEGER NOT NULL DEFAULT 5,
       "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updatedAt" DATETIME NOT NULL
@@ -172,6 +173,9 @@ function initializeSchema(db: Database): void {
   } catch { /* Column already exists */ }
   try {
     db.exec(`ALTER TABLE "KnownArtist" ADD COLUMN "lastPlayedAt" DATETIME;`);
+  } catch { /* Column already exists */ }
+  try {
+    db.exec(`ALTER TABLE "AppConfig" ADD COLUMN "aiBaseUrl" TEXT;`);
   } catch { /* Column already exists */ }
   db.exec(`COMMIT;`);
 }

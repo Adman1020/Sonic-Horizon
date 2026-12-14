@@ -51,6 +51,7 @@ export async function tagArtistsWithGenres(opts: {
   provider: ProviderType;
   apiKey: string;
   model?: string;
+  baseUrl?: string;
   artists: { name: string; weight: number }[];
 }): Promise<ArtistGenresMap> {
   const names = opts.artists.map(a => a.name);
@@ -60,6 +61,7 @@ export async function tagArtistsWithGenres(opts: {
     provider: opts.provider,
     apiKey: opts.apiKey,
     model: opts.model,
+    baseUrl: opts.baseUrl,
     systemPrompt,
     userPrompt,
   });
@@ -102,8 +104,9 @@ async function detectLane(
   provider: ProviderType,
   apiKey: string,
   model: string | undefined,
+  baseUrl?: string,
 ): Promise<{ tagged: ArtistGenresMap; laneGenres: string[] }> {
-  const tagged = await tagArtistsWithGenres({ provider, apiKey, model, artists: candidates });
+  const tagged = await tagArtistsWithGenres({ provider, apiKey, model, baseUrl, artists: candidates });
   const genreScore = new Map<string, number>();
   for (const c of candidates) {
     const tags = tagged[c.name] ?? [];
@@ -138,10 +141,11 @@ export interface BuildDiscoveryOpts {
   provider: ProviderType;
   apiKey: string;
   model?: string;
+  baseUrl?: string;
 }
 
 export async function buildDiscoveryContext(opts: BuildDiscoveryOpts): Promise<DiscoveryContext> {
-  const { mode, pool, baseline, selectedGenres, provider, apiKey, model } = opts;
+  const { mode, pool, baseline, selectedGenres, provider, apiKey, model, baseUrl } = opts;
   const def = discoveryModeDef(mode);
   const scoredBaseline = rankSeeds(baseline as any, baseline.length);
   const excludedCount = scoredBaseline.length;
@@ -160,7 +164,7 @@ export async function buildDiscoveryContext(opts: BuildDiscoveryOpts): Promise<D
     case 'deep-roots': {
       const candidates = rankSeeds(pool as any, LANE_CANDIDATE_LIMIT)
         .map(s => ({ name: s.artistName, weight: s.score }));
-      ({ tagged, laneGenres } = await detectLane(candidates, provider, apiKey, model));
+      ({ tagged, laneGenres } = await detectLane(candidates, provider, apiKey, model, baseUrl));
       seeds = tighten(filterByLane(pool, tagged, laneGenres));
       laneLabel = laneGenres.join(', ');
       thesisLines = [def.thesis.replace('[LANE]', laneLabel || 'your dominant genres')];

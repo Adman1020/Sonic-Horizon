@@ -292,6 +292,7 @@ export async function generateDiscovery(userId: string, opts: GenerateDiscoveryO
     provider,
     apiKey: resolvedApiKey,
     model,
+    baseUrl: ai.baseUrl ?? undefined,
   });
   const topArtists = ctx.seeds;
 
@@ -339,6 +340,7 @@ OUTPUT SCHEMA (return exactly this JSON, no other text):
     systemPrompt,
     userPrompt,
     model,
+    baseUrl: ai.baseUrl ?? undefined,
     delayMs,
   });
 
