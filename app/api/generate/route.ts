@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCurrentUserId } from '@/lib/auth';
 import { getAIConfig } from '@/lib/keys';
-import { generateDiscoveryPlaylist, ProviderType } from '@/lib/llm';
+import { generateDiscoveryPlaylist, ProviderType, isLLMBudgetError } from '@/lib/llm';
 import { getValidSpotifyAccessToken, searchSpotifyTrack, searchSpotifyAlbumTracks, searchArtistTopTrack } from '@/lib/spotify';
 import { normalizeArtistName, isPoolEligible, isBaselineEligible, isGenreLike, parseGenres } from '@/lib/artistScore';
 import { buildDiscoveryContext, isDiscoveryMode, DISCOVERY_MODE_DEFAULT, type DiscoveryMode } from '@/lib/discovery';
@@ -92,6 +92,7 @@ export async function POST(req: Request) {
       provider: provider as ProviderType,
       apiKey: resolvedApiKey,
       model,
+      baseUrl: ai.baseUrl ?? undefined,
     });
     const topArtists = ctx.seeds;
 
@@ -139,6 +140,7 @@ OUTPUT SCHEMA (return exactly this JSON, no other text):
       systemPrompt,
       userPrompt,
       model,
+      baseUrl: ai.baseUrl ?? undefined,
       delayMs: resolvedDelayMs,
     });
 
@@ -234,6 +236,6 @@ OUTPUT SCHEMA (return exactly this JSON, no other text):
   } catch (error: unknown) {
     console.error('Generation error:', error);
     const msg = error instanceof Error ? error.message : 'Generation failed';
-    return NextResponse.json({ error: msg }, { status: 500 });
+    return NextResponse.json({ error: msg }, { status: isLLMBudgetError(error) ? error.status : 500 });
   }
 }

@@ -34,6 +34,7 @@ model AppConfig {
   aiProvider String?
   aiModel    String?
   aiKeyData  String? // Encrypted key string (Ollama stores its base URL here)
+  aiBaseUrl  String? // Base URL for the OpenAI-compatible provider (e.g. an LLM gateway)
   rpm        Int      @default(5)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
