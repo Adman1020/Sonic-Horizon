@@ -38,7 +38,7 @@ The result is written straight into your Spotify account:
 - **Taste focus & obscurity controls** — skew seeds toward your strongest signals, and dial from mainstream to deep underground
 - **Hard exclusion baseline** — everything already in your library plus artists you've heard in the last ~90 days (recently played) is code-side forbidden, so the LLM never re-recommends it
 - **LLM-generated picks** — every recommendation comes with reasoning and genre tags
-- **6 LLM providers** — OpenAI, Anthropic, Google Gemini, OpenRouter, Microsoft Azure AI Foundry, or local Ollama (free-tier friendly)
+- **7 LLM providers** — OpenAI, Anthropic, Google Gemini, OpenRouter, Microsoft Azure AI Foundry, local Ollama, or any OpenAI-compatible endpoint such as an LLM gateway (free-tier friendly)
 - **Spotify sync** — creates/updates your current playlist, archives everything into a deduplicated history playlist
 - **Inline Spotify players** — each result embeds a compact player so you can preview before pushing to Spotify
 - **Multi-user + admin panel** — a single shared admin-configured AI provider, per-user Spotify-account approval, and rate limits
@@ -116,6 +116,7 @@ Client Secret into `.env`, and set `APP_BASE_URL` to your public URL (no trailin
 | `SPOTIFY_CLIENT_ID` | ✅ | Container-level Spotify OAuth client (login) |
 | `SPOTIFY_CLIENT_SECRET` | ✅ | Container-level Spotify OAuth secret (login) |
 | `APP_BASE_URL` | ✅ | Public URL users reach the app at (no trailing slash). Must match the Redirect URI registered in Spotify: `<APP_BASE_URL>/api/spotify/callback` |
+| `LLM_BASE_URL` | ❌ | Fallback base URL for the **OpenAI-compatible** provider (e.g. `http://ai-gateway:4000/v1`). A base URL saved in the Admin panel takes precedence |
 | `TZ` | ❌ | Defaults to `UTC`. Controls when Scheduled Refreshes fire (cron runs in server-local time) |
 
 `DATABASE_URL` is set inside `docker-compose.yml` (`file:/data/db/pde.db`); the Unraid template
@@ -182,8 +183,37 @@ you've already received — every pushed pick is recorded as known and excluded 
 | **Anthropic** | [Console](https://console.anthropic.com/) | Prepaid credits only |
 | **Azure AI Foundry** | [Azure portal](https://ai.azure.com/) | Requires a deployed model; key format `endpoint::key` |
 | **Ollama** (local) | – | Runs fully offline; URL defaults to `http://host.docker.internal:11434` |
+| **OpenAI-compatible** | From your gateway / server | Any `/v1/chat/completions` endpoint — an LLM gateway (LiteLLM proxy), vLLM, LM Studio, … |
 
 Configure the provider in the Admin panel → **AI Configuration**. The key is encrypted at rest in your local database.
+
+#### Using an OpenAI-compatible gateway
+
+Pointing Sonic Horizon at an LLM gateway (for example a [LiteLLM](https://docs.litellm.ai/) proxy)
+keeps the real provider keys in the gateway, which can then apply per-app budgets, rate limits,
+spend tracking and fallback between providers.
+
+1. Get a key for Sonic Horizon from your gateway (ideally one with its own budget and rate limit).
+2. Admin panel → **AI Configuration**:
+   - **Provider:** `OpenAI-compatible`
+   - **Base URL:** the gateway's OpenAI endpoint, ending in `/v1`. If the gateway is a container on
+     the same Docker network, use its container name, e.g. `http://ai-gateway:4000/v1` (plain
+     `http` is fine on a private Docker network). Otherwise use its full `https://` URL.
+     You can also set `LLM_BASE_URL` in the environment and leave this blank.
+   - **API key:** the gateway key.
+   - **Model:** the model name *as the gateway knows it* (gateways usually expose their own aliases).
+   - **Rate limit:** at or below the key's requests-per-minute limit.
+3. Run one generation and check it appears in the gateway's logs.
+
+Behaviour with a gateway:
+
+- **Budget used up** — when the gateway rejects a call because the key's budget is spent
+  (HTTP 400/422/429 mentioning the budget), the app shows *"AI unavailable (budget used up)"* and
+  does not retry. Ordinary 429 rate limits and 5xx errors are retried twice with a back-off.
+- **Cut-off replies** — requests ask for up to 8192 output tokens; a reply that hits the limit
+  (`finish_reason: "length"`) or comes back empty is reported as such rather than as a JSON error.
+- **JSON mode** — the app sends `response_format: {"type": "json_object"}`. If a model rejects it,
+  the call is retried once without it and the JSON is extracted from the reply text.
 
 ---
 

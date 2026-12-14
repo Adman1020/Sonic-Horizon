@@ -7,7 +7,8 @@ export type ProviderType =
   | 'Google Gemini'
   | 'OpenRouter'
   | 'Microsoft Foundry'
-  | 'Ollama';
+  | 'Ollama'
+  | 'OpenAI-compatible';
 
 export interface LLMRequest {
   provider: ProviderType;
@@ -16,6 +17,9 @@ export interface LLMRequest {
   userPrompt: string;
   model?: string;
   delayMs?: number;
+  // Base URL for the 'OpenAI-compatible' provider (e.g. an LLM gateway such as
+  // a LiteLLM proxy), ending in /v1. Ignored by the fixed-URL providers.
+  baseUrl?: string;
 }
 
 export interface Recommendation {
@@ -54,6 +58,7 @@ export async function generateLLMJson(req: LLMRequest): Promise<any> {
     case 'OpenRouter':        return callOpenRouter(req);
     case 'Microsoft Foundry': return callFoundry(req);
     case 'Ollama':            return callOllama(req);
+    case 'OpenAI-compatible': return callOpenAICompatible(req);
     default:
       throw new Error(`Unknown provider: ${req.provider}`);
   }
@@ -251,4 +256,121 @@ async function callOllama(req: LLMRequest): Promise<LLMResult> {
   if (!res.ok) throw new Error(`Ollama ${res.status}: ${res.statusText}`);
   const data = await res.json();
   return parseJsonResponse(data.message?.content ?? '');
+}
+
+// ── OpenAI-compatible endpoint (LLM gateway, LiteLLM proxy, vLLM, …) ───────────
+// POST {baseUrl}/chat/completions with a Bearer key. The model name is whatever
+// the endpoint calls it (gateways use their own aliases), so it is required.
+
+// Thrown when the endpoint reports the key's budget is spent. Not retryable:
+// every further call would fail the same way until the budget resets.
+export class LLMBudgetError extends Error {
+  readonly status = 503;
+  constructor(detail?: string) {
+    super('AI unavailable (budget used up)');
+    this.name = 'LLMBudgetError';
+    if (detail) this.cause = detail;
+  }
+}
+
+export function isLLMBudgetError(e: unknown): e is LLMBudgetError {
+  return e instanceof LLMBudgetError;
+}
+
+// Enough for a full recommendation list (~45 items with reasoning) or a
+// 40-artist genre map, with headroom. Cut-off replies are reported explicitly.
+const COMPAT_MAX_TOKENS = 8192;
+const COMPAT_RETRIES = 2; // for ordinary 429 / 5xx only
+
+export function normalizeBaseUrl(raw: string | null | undefined): string | null {
+  const v = (raw ?? '').trim();
+  if (!v) return null;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  return v.replace(/\/+$/, '');
+}
+
+async function callOpenAICompatible(req: LLMRequest): Promise<LLMResult> {
+  const baseUrl = normalizeBaseUrl(req.baseUrl);
+  if (!baseUrl) throw new Error('OpenAI-compatible provider needs a base URL (Admin panel or LLM_BASE_URL)');
+  if (!req.model) throw new Error('OpenAI-compatible provider needs a model name (set it in the Admin panel)');
+
+  let useJsonMode = true;
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${req.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: req.model,
+        messages: [
+          { role: 'system', content: req.systemPrompt },
+          { role: 'user', content: req.userPrompt },
+        ],
+        ...(useJsonMode ? { response_format: { type: 'json_object' } } : {}),
+        temperature: 0.8,
+        max_tokens: COMPAT_MAX_TOKENS,
+      }),
+    });
+
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '');
+      let message = res.statusText;
+      try {
+        const j = JSON.parse(bodyText) as { error?: { message?: string } | string; detail?: string };
+        message = (typeof j.error === 'string' ? j.error : j.error?.message) ?? j.detail ?? (bodyText || message);
+      } catch {
+        if (bodyText) message = bodyText.slice(0, 500);
+      }
+
+      // Budget used up: LiteLLM answers 400/422/429 with "budget" in the message.
+      if ([400, 422, 429].includes(res.status) && /budget/i.test(message)) {
+        throw new LLMBudgetError(message);
+      }
+      // A model that rejects JSON mode: retry once with prompt-only JSON (the
+      // prompts already demand JSON and parseJsonResponse strips fences).
+      if (useJsonMode && res.status === 400 && /response_format|json_object|json mode/i.test(message)) {
+        console.warn(`[llm] ${req.model} rejected response_format=json_object; retrying with prompt-only JSON`);
+        useJsonMode = false;
+        continue;
+      }
+      // Ordinary rate limits and server errors: a couple of backed-off retries.
+      if ((res.status === 429 || res.status >= 500) && attempt < COMPAT_RETRIES) {
+        const retryAfter = Number(res.headers.get('retry-after'));
+        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(retryAfter * 1000, 30000)
+          : 2000 * (attempt + 1);
+        console.warn(`[llm] OpenAI-compatible ${res.status}; retrying in ${waitMs}ms`);
+        await sleep(waitMs);
+        continue;
+      }
+      throw new Error(`OpenAI-compatible ${res.status}: ${message}`);
+    }
+
+    const data = await res.json();
+    const choice = data?.choices?.[0];
+    const content: string = choice?.message?.content ?? '';
+    if (choice?.finish_reason === 'length') {
+      throw new Error(`OpenAI-compatible (${req.model}): reply cut off at max_tokens (${COMPAT_MAX_TOKENS})`);
+    }
+    if (!content.trim()) {
+      throw new Error(`OpenAI-compatible (${req.model}): empty reply (finish_reason: ${choice?.finish_reason ?? 'unknown'})`);
+    }
+    try {
+      return parseJsonResponse(content);
+    } catch {
+      // Some models wrap the JSON in prose; take the outermost object.
+      const start = content.indexOf('{');
+      const end = content.lastIndexOf('}');
+      if (start >= 0 && end > start) return JSON.parse(content.slice(start, end + 1));
+      throw new Error(`OpenAI-compatible (${req.model}): reply was not valid JSON`);
+    }
+  }
 }

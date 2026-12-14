@@ -17,6 +17,7 @@ services:
       - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID:-}
       - SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET:-}
       - APP_BASE_URL=${APP_BASE_URL:-}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
       - TZ=${TZ:-UTC}
     restart: unless-stopped
 
