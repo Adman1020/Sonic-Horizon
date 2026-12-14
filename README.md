@@ -116,6 +116,7 @@ Client Secret into `.env`, and set `APP_BASE_URL` to your public URL (no trailin
 | `SPOTIFY_CLIENT_ID` | ✅ | Container-level Spotify OAuth client (login) |
 | `SPOTIFY_CLIENT_SECRET` | ✅ | Container-level Spotify OAuth secret (login) |
 | `APP_BASE_URL` | ✅ | Public URL users reach the app at (no trailing slash). Must match the Redirect URI registered in Spotify: `<APP_BASE_URL>/api/spotify/callback` |
+| `LLM_TIMEOUT_SECONDS` | ❌ | Per-request timeout for the **OpenAI-compatible** provider, 60–290 (default 270) |
 | `LLM_BASE_URL` | ❌ | Fallback base URL for the **OpenAI-compatible** provider (e.g. `http://ai-gateway:4000/v1`). A base URL saved in the Admin panel takes precedence |
 | `TZ` | ❌ | Defaults to `UTC`. Controls when Scheduled Refreshes fire (cron runs in server-local time) |
 
@@ -210,6 +211,11 @@ Behaviour with a gateway:
 - **Budget used up** — when the gateway rejects a call because the key's budget is spent
   (HTTP 400/422/429 mentioning the budget), the app shows *"AI unavailable (budget used up)"* and
   does not retry. Ordinary 429 rate limits and 5xx errors are retried twice with a back-off.
+- **Slow models** — some models (e.g. Gemini behind a gateway) can take 2–3 minutes for a full
+  list. Each request waits up to 4½ minutes (`LLM_TIMEOUT_SECONDS`, 60–290) and the page shows
+  *"Still working…"* every 30 s. Timeouts (and gateway 408/504s) are reported, never retried.
+  If the app sits behind a proxy with a short response timeout (e.g. Cloudflare's 100 s), raise it
+  or use a faster model.
 - **Cut-off replies** — requests ask for up to 8192 output tokens; a reply that hits the limit
   (`finish_reason: "length"`) or comes back empty is reported as such rather than as a JSON error.
 - **JSON mode** — the app sends `response_format: {"type": "json_object"}`. If a model rejects it,

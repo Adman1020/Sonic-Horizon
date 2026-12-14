@@ -282,6 +282,15 @@ export function isLLMBudgetError(e: unknown): e is LLMBudgetError {
 const COMPAT_MAX_TOKENS = 8192;
 const COMPAT_RETRIES = 2; // for ordinary 429 / 5xx only
 
+// Per-request timeout. Some gateway models (Gemini behind a gateway) can take
+// 100–150 s+ for a full list, so allow 4.5 minutes. Kept under Node fetch's
+// own 300 s headers timeout so our clearer message wins. Override with
+// LLM_TIMEOUT_SECONDS (60–290). A timed-out call is never retried.
+function compatTimeoutMs(): number {
+  const s = Number(process.env.LLM_TIMEOUT_SECONDS);
+  return Number.isFinite(s) && s >= 60 ? Math.min(s, 290) * 1000 : 270_000;
+}
+
 export function normalizeBaseUrl(raw: string | null | undefined): string | null {
   const v = (raw ?? '').trim();
   if (!v) return null;
@@ -301,24 +310,37 @@ async function callOpenAICompatible(req: LLMRequest): Promise<LLMResult> {
   if (!req.model) throw new Error('OpenAI-compatible provider needs a model name (set it in the Admin panel)');
 
   let useJsonMode = true;
+  const timeoutMs = compatTimeoutMs();
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${req.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: req.model,
-        messages: [
-          { role: 'system', content: req.systemPrompt },
-          { role: 'user', content: req.userPrompt },
-        ],
-        ...(useJsonMode ? { response_format: { type: 'json_object' } } : {}),
-        temperature: 0.8,
-        max_tokens: COMPAT_MAX_TOKENS,
-      }),
-    });
+    const startedAt = Date.now();
+    let res: Response;
+    try {
+      res = await fetch(`${baseUrl}/chat/completions`, {
+        signal: AbortSignal.timeout(timeoutMs),
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${req.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: req.model,
+          messages: [
+            { role: 'system', content: req.systemPrompt },
+            { role: 'user', content: req.userPrompt },
+          ],
+          ...(useJsonMode ? { response_format: { type: 'json_object' } } : {}),
+          temperature: 0.8,
+          max_tokens: COMPAT_MAX_TOKENS,
+        }),
+      });
+    } catch (e) {
+      const name = (e as { name?: string })?.name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        throw new Error(`OpenAI-compatible (${req.model}): no reply after ${Math.round(timeoutMs / 1000)}s — the model is too slow right now; try again or use a faster model`);
+      }
+      throw e;
+    }
+    console.log(`[llm] OpenAI-compatible ${req.model} answered ${res.status} in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
 
     if (!res.ok) {
       const bodyText = await res.text().catch(() => '');
@@ -342,7 +364,9 @@ async function callOpenAICompatible(req: LLMRequest): Promise<LLMResult> {
         continue;
       }
       // Ordinary rate limits and server errors: a couple of backed-off retries.
-      if ((res.status === 429 || res.status >= 500) && attempt < COMPAT_RETRIES) {
+      // Not for timeouts (408/504): retrying a slow model just multiplies the wait.
+      const isTimeout = res.status === 408 || res.status === 504;
+      if ((res.status === 429 || res.status >= 500) && !isTimeout && attempt < COMPAT_RETRIES) {
         const retryAfter = Number(res.headers.get('retry-after'));
         const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
           ? Math.min(retryAfter * 1000, 30000)
