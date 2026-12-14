@@ -287,6 +287,13 @@ export default function Home() {
     if (mode === 'rabbit-hole') {
       addLog(`Rabbit Hole anchor: ${rabbitHoleArtist ?? 'your #1 artist'}`, 'info');
     }
+    // Slow models (e.g. Gemini via a gateway) can take minutes. Keep the user
+    // informed instead of looking stuck; the request itself is not retried.
+    const startedAt = Date.now();
+    const stillWorking = setInterval(() => {
+      const secs = Math.round((Date.now() - startedAt) / 1000);
+      addLog(`Still working… ${secs}s elapsed — some models take a few minutes`, 'info');
+    }, 30_000);
     try {
       addLog('Loading scored artist pool & exclusion list from DB…', 'info');
       const res = await fetch('/api/generate', {
@@ -300,6 +307,8 @@ export default function Home() {
       setResults(data.recommendations);
     } catch (e: unknown) {
       addLog(`Error: ${e instanceof Error ? e.message : 'Generation failed'}`, 'error');
+    } finally {
+      clearInterval(stillWorking);
     }
     setGenerating(false);
   };
@@ -308,6 +317,10 @@ export default function Home() {
   const handleSuggestGenres = async () => {
     if (!aiConfigured) return;
     setGenreSuggesting(true); setGenreSuggestStatus('');
+    const startedAt = Date.now();
+    const stillWorking = setInterval(() => {
+      setGenreSuggestStatus(`Still working… ${Math.round((Date.now() - startedAt) / 1000)}s elapsed`);
+    }, 15_000);
     try {
       const res = await fetch('/api/discovery/analyze', {
         method: 'POST',
@@ -329,6 +342,8 @@ export default function Home() {
       const msg = e instanceof Error ? e.message : 'Suggest failed';
       setGenreSuggestStatus(`Error: ${msg}`);
       addLog(`Genre suggest failed: ${msg}`, 'error');
+    } finally {
+      clearInterval(stillWorking);
     }
     setGenreSuggesting(false);
   };
